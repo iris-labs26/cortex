@@ -1,0 +1,78 @@
+[package]
+name = "cortex"
+version = "1.0.0"
+authors = ["Iris Studio"]
+edition = "2024"
+license = "MIT"
+readme = "README.md"
+description = "A concurrent, GUI-driven system security and hardening auditor."
+keywords = ["security", "windows", "hardening", "mitre-attack", "post-quantum"]
+categories = ["command-line-utilities", "os::windows-apis", "cryptography"]
+
+# This build script handles embedding the Windows manifest for UAC (Admin) elevation
+build = "build.rs"
+
+[dependencies]
+# UI Framework (egui natively via eframe, Ratatui for portable terminal cockpit)
+arboard = "3.6"
+eframe = "0.30"
+ratatui = "0.29"
+crossterm = "0.28"
+
+# Asynchronous Runtime for concurrent sensor execution
+tokio = { version = "1.43", features = ["full"] }
+
+# Enables async functions within traits for our modular Sensor architecture
+async-trait = "0.1"
+
+libc = "0.2"
+
+# Fast, cross-platform system metrics (used in the Vitals sensor)
+sysinfo = "0.33"
+
+chrono = "0.4"
+
+# Serialization for our Snapshot data models (easy JSON exports later)
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+futures = "0.3"
+
+aes-gcm = "0.10"
+hkdf = "0.12"
+ml-kem = { version = "0.2", features = ["deterministic"] }
+rand = "0.8"
+sha2 = "0.10"
+zeroize = { version = "1.9", features = ["derive"] }
+
+[target.'cfg(windows)'.dependencies]
+# Native Windows API bindings for querying WMI, Security Center, and Tokens
+windows = { version = "0.60", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_System_Threading",
+    "Win32_System_Wmi",
+    "Win32_System_Registry",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Variant",
+    "Win32_System_Ole",
+    "Win32_System_LibraryLoader",
+    "Win32_NetworkManagement_IpHelper",
+] }
+
+[build-dependencies]
+# Host-side resource compiler. Used when the target OS is Windows, including cross-compiles.
+winres = "0.1"
+
+[profile.release]
+# Optimizations for the final standalone binary
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true # Strips symbols to reduce binary size and make reverse engineering slightly harder

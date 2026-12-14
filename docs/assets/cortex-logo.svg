@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Cortex Logo">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B111A" />
+      <stop offset="100%" stop-color="#121A26" />
+    </linearGradient>
+    <linearGradient id="cyanGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00E5FF" />
+      <stop offset="100%" stop-color="#38BDF8" />
+    </linearGradient>
+    <linearGradient id="sweepGrad" x1="50%" y1="50%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#00E5FF" stop-opacity="0.30" />
+      <stop offset="100%" stop-color="#00E5FF" stop-opacity="0.0" />
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded dark container -->
+  <rect x="4" y="4" width="120" height="120" rx="26" fill="url(#bgGrad)" stroke="#1E293B" stroke-width="2" />
+
+  <!-- Subtle radar grid -->
+  <circle cx="64" cy="64" r="46" fill="none" stroke="#38BDF8" stroke-opacity="0.18" stroke-width="1" />
+  <circle cx="64" cy="64" r="30" fill="none" stroke="#38BDF8" stroke-opacity="0.14" stroke-width="1" stroke-dasharray="3 3" />
+  <line x1="64" y1="16" x2="64" y2="112" stroke="#38BDF8" stroke-opacity="0.14" stroke-width="1" />
+  <line x1="16" y1="64" x2="112" y2="64" stroke="#38BDF8" stroke-opacity="0.14" stroke-width="1" />
+
+  <!-- Radar sweep wedge -->
+  <path d="M64,64 L64,18 A46,46 0 0,1 103.8,41 Z" fill="url(#sweepGrad)" />
+
+  <!-- Ballistic shield silhouette (matching src/ui/icons.rs) -->
+  <path d="M64,22 L98,35 L91,78 L64,104 L37,78 L30,35 Z"
+        fill="#0F172A" fill-opacity="0.88"
+        stroke="url(#cyanGrad)" stroke-width="3.2" stroke-linejoin="round" />
+
+  <!-- Inner shield bezel -->
+  <path d="M64,30 L89,40 L84,73 L64,94 L44,73 L39,40 Z"
+        fill="none" stroke="#38BDF8" stroke-opacity="0.32" stroke-width="1.2" stroke-linejoin="round" />
+
+  <!-- Central vertical chevron + telemetry node -->
+  <line x1="64" y1="45" x2="64" y2="76" stroke="url(#cyanGrad)" stroke-width="3.6" stroke-linecap="round" />
+  <polyline points="52,58 64,45 76,58" fill="none" stroke="url(#cyanGrad)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" />
+  <circle cx="64" cy="79" r="3.5" fill="#10B981" />
+</svg>
