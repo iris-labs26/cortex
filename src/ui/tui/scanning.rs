@@ -62,7 +62,7 @@ pub fn draw_scanning(frame: &mut Frame, state: &ScanningState) {
         Line::from(vec![
             Span::styled("   ╭───╮  ", Style::default().fg(Color::Cyan)),
             Span::styled(
-                "CORTEX | Autonomous Security Cockpit v1.0.0",
+                "CORTEX | Autonomous Security Cockpit v1.1.0",
                 Style::default()
                     .fg(Color::Cyan)
                     .add_modifier(Modifier::BOLD),

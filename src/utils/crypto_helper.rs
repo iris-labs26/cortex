@@ -1,4 +1,4 @@
-//! Shared report key derivation for the engine and `cortex-decode`.
+//! Shared report key derivation for the engine and `cortex --decode`.
 //!
 //! HKDF-SHA256 replaces the 31-byte XOR mask (CRTX-06). A passphrase makes the
 //! report portable. Without one, the key is bound to the host `MachineGuid`

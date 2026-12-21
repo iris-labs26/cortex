@@ -1,16 +1,21 @@
 [package]
 name = "cortex"
-version = "1.0.0"
+version = "1.1.0"
 authors = ["Iris Studio"]
 edition = "2024"
 license = "MIT"
 readme = "README.md"
+autobins = false
 description = "A concurrent, GUI-driven system security and hardening auditor."
 keywords = ["security", "windows", "hardening", "mitre-attack", "post-quantum"]
 categories = ["command-line-utilities", "os::windows-apis", "cryptography"]
 
 # This build script handles embedding the Windows manifest for UAC (Admin) elevation
 build = "build.rs"
+
+[[bin]]
+name = "cortex"
+path = "src/main.rs"
 
 [dependencies]
 # UI Framework (egui natively via eframe, Ratatui for portable terminal cockpit)

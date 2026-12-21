@@ -879,7 +879,7 @@ fn append_tab7_ai_hints(
     );
     let _ = writeln!(
         out,
-        "    • Analyst Decode  : cortex-decode <file.dat> [--llm-prompt]"
+        "    • Analyst Decode  : cortex --decode <file.dat> [--llm-prompt]"
     );
 }
 

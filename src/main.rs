@@ -22,6 +22,15 @@ fn main() -> Result<(), eframe::Error> {
     let args: Vec<String> = std::env::args().collect();
     let launch = parse_launch_options(&args);
 
+    if launch.decode {
+        #[cfg(windows)]
+        attach_console_for_cli(true);
+        if let Err(code) = cortex::decoder::run_decode(&args) {
+            std::process::exit(code);
+        }
+        return Ok(());
+    }
+
     #[cfg(windows)]
     if launch.cli || launch.headless {
         attach_console_for_cli(launch.cli);
@@ -164,6 +173,7 @@ fn run_cli_pipeline(
 struct LaunchOptions {
     cli: bool,
     headless: bool,
+    decode: bool,
     ignore_stealth: bool,
 }
 
@@ -174,6 +184,8 @@ fn parse_launch_options(args: &[String]) -> LaunchOptions {
     LaunchOptions {
         cli: args.iter().any(|arg| arg == "--cli"),
         headless: args.iter().any(|arg| arg == "--headless"),
+        decode: args.iter().any(|arg| arg == "--decode")
+            || args.get(1).is_some_and(|arg| arg == "decode"),
         ignore_stealth: ignore_env
             || args
                 .iter()
@@ -296,9 +308,22 @@ mod tests {
         ]);
         assert!(headless.headless);
         assert!(!headless.cli);
+        assert!(!headless.decode);
         assert!(headless.ignore_stealth);
+        let decode_flag = parse_launch_options(&[
+            "cortex".to_string(),
+            "--decode".to_string(),
+            "report.dat".to_string(),
+        ]);
+        assert!(decode_flag.decode);
+        let decode_sub = parse_launch_options(&[
+            "cortex".to_string(),
+            "decode".to_string(),
+            "report.dat".to_string(),
+        ]);
+        assert!(decode_sub.decode);
         let plain = parse_launch_options(&["cortex".to_string()]);
-        assert!(!plain.cli && !plain.headless);
+        assert!(!plain.cli && !plain.headless && !plain.decode);
     }
 
     #[test]

@@ -271,7 +271,7 @@ fn draw_header(frame: &mut Frame, area: Rect, state: &CockpitState<'_>) {
     let scrut = state.snapshot.scrutiny_score;
     let header_line = Line::from(vec![
         Span::styled(
-            " ▲ CORTEX | Autonomous Security Cockpit v1.0.0 ",
+            " ▲ CORTEX | Autonomous Security Cockpit v1.1.0 ",
             Style::default()
                 .fg(Color::Cyan)
                 .add_modifier(Modifier::BOLD),
@@ -723,11 +723,11 @@ fn draw_tab_zeroclaw(frame: &mut Frame, area: Rect, state: &CockpitState<'_>) {
             .to_string(),
     );
     text.push(
-        "  • cortex-decode <file.dat>               -> Formatted readable intelligence report"
+        "  • cortex --decode <file.dat>               -> Formatted readable intelligence report"
             .to_string(),
     );
     text.push(
-        "  • cortex-decode <file.dat> --llm-prompt  -> Offline AI triage prompt (analyst-side)"
+        "  • cortex --decode <file.dat> --llm-prompt  -> Offline AI triage prompt (analyst-side)"
             .to_string(),
     );
 

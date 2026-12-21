@@ -1,6 +1,6 @@
 # Cortex Project State
 
-**Version:** `1.0.0`  
+**Version:** `1.1.0`  
 **Toolchain:** Rust 2024 Edition (`Cargo.toml` crate `cortex`)  
 **License:** MIT  
 **Design Invariants:** Single-File Portable · Read-Only · Offline (`0` Outbound Connections) · Hybrid ML-KEM-1024
@@ -44,8 +44,8 @@
 | [src/utils/anti_analysis.rs](src/utils/anti_analysis.rs) | `check_stealth_env()` (Windows `IsDebuggerPresent`/`CheckRemoteDebuggerPresent`, loop timing check, VM/sandbox hardware check) with `CORTEX_IGNORE_STEALTH` override. |
 | [src/utils/wmi_helper.rs](src/utils/wmi_helper.rs) | RAII wrappers (`ComGuard`, `SafeArrayGuard`, `VariantGuard`) for leak-free Windows WMI queries. |
 | [src/utils/registry_helper.rs](src/utils/registry_helper.rs) | Typed Win32 registry reads (`DwordRead`, `SzRead`, `MultiSzRead`) distinguishing `Missing`, `AccessDenied`, `WrongType`, and `Unsupported`. |
-| [src/utils/prompt.rs](src/utils/prompt.rs) | Shared `crossterm` raw-mode masked TTY passphrase prompter (used by `cortex-decode` and `--headless --output`). |
-| [src/bin/cortex-decode.rs](src/bin/cortex-decode.rs) | Standalone offline decoder (`CRTXPQC1` + legacy pre-PQC backward compatibility), interactive masked passphrase prompt, Merkle leaf verification, `--json`, and `--llm-prompt`. |
+| [src/utils/prompt.rs](src/utils/prompt.rs) | Shared `crossterm` raw-mode masked TTY passphrase prompter (used by `cortex --decode` and `--headless --output`). |
+| [src/decoder.rs](src/decoder.rs) | Unified offline decoder (`CRTXPQC1` + legacy pre-PQC backward compatibility), interactive masked passphrase prompt, Merkle leaf verification, `--json`, `--llm-prompt`, and GUI decrypt backend. |
 
 ---
 
@@ -62,7 +62,7 @@
 
 ---
 
-## 4. Verified Quality & Test Gates (`v1.0.0`)
+## 4. Verified Quality & Test Gates (`v1.1.0`)
 
 | Check / Suite | Scope | Status |
 | :--- | :--- | :--- |
@@ -72,7 +72,7 @@
 | `cargo check --release --target x86_64-pc-windows-msvc` | Cross-compiled Windows MSVC release build | Clean (`0` warnings) |
 | `cargo test` — Library (`src/lib.rs`) | Engine, sensors, crypto, Merkle, MITRE, playbooks, reports, UI, TUI | `180` passed |
 | `cargo test` — Main Binary (`src/main.rs`) | CLI flags, stealth gating, graphics fallback | `7` passed |
-| `cargo test` — Decoder (`src/bin/cortex-decode.rs`) | `CRTXPQC1` + legacy round-trip, tamper detection, Merkle, `--llm-prompt` | `35` passed |
+| `cargo test` — Decoder (`src/decoder.rs`) | `CRTXPQC1` + legacy round-trip, tamper detection, Merkle, `--llm-prompt` | Included in `192` lib tests |
 | `cargo test --test adversarial_simulation` | 16 adversarial evasion scenarios across all 13 MITRE techniques | `16` passed |
 | `cargo test --test linux_sensor_harness` | Multi-pillar audit routing & channel drain | `1` passed |
 

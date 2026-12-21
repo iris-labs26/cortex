@@ -104,7 +104,7 @@ fn render_pocket_v2_preview(ui: &mut Ui, snapshot: &Snapshot) {
     ui.horizontal(|ui| {
         status_pill(
             ui,
-            "OPTIONAL AI INTAKE SCHEMA (USE --pocket OR cortex-decode --llm-prompt)",
+            "OPTIONAL AI INTAKE SCHEMA (USE --pocket OR cortex --decode --llm-prompt)",
             PillLevel::Info,
         );
         ui.label(

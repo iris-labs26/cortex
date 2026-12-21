@@ -106,7 +106,7 @@ fn run_cli_inner(
         return true;
     }
 
-    println!("\n[CORTEX v1.0.0] Initiating Autonomous Security Audit...");
+    println!("\n[CORTEX v1.1.0] Initiating Autonomous Security Audit...");
     println!("--------------------------------------------------");
 
     // 1. Progress Tracking Loop
@@ -283,10 +283,20 @@ pub enum PendingExportTarget {
 pub struct DashboardUiState {
     pub filter_active: bool,
     pub filter_query: String,
+    pub filter_focus_requested: bool,
     pub show_help: bool,
     pub passphrase_modal_open: bool,
     pub passphrase_input: String,
+    pub passphrase_focus_requested: bool,
     pub export_target: PendingExportTarget,
+    pub decrypt_modal_open: bool,
+    pub decrypt_vault_path: String,
+    pub decrypt_passphrase_input: String,
+    pub decrypt_status: Option<(bool, String)>,
+    pub decrypt_preview_text: Option<String>,
+    pub decrypt_focus_requested: bool,
+    pub scroll_offset_y: f32,
+    pub scroll_max_y: f32,
     pub last_export_dir: Option<std::path::PathBuf>,
     pub rescan_requested: bool,
     pub pending_sensor_run: Option<&'static str>,
@@ -300,10 +310,20 @@ impl Default for DashboardUiState {
         Self {
             filter_active: false,
             filter_query: String::new(),
+            filter_focus_requested: false,
             show_help: false,
             passphrase_modal_open: false,
             passphrase_input: String::new(),
+            passphrase_focus_requested: false,
             export_target: PendingExportTarget::Dat,
+            decrypt_modal_open: false,
+            decrypt_vault_path: String::new(),
+            decrypt_passphrase_input: String::new(),
+            decrypt_status: None,
+            decrypt_preview_text: None,
+            decrypt_focus_requested: false,
+            scroll_offset_y: 0.0,
+            scroll_max_y: 0.0,
             last_export_dir: None,
             rescan_requested: false,
             pending_sensor_run: None,
@@ -318,6 +338,7 @@ impl Drop for DashboardUiState {
     fn drop(&mut self) {
         use zeroize::Zeroize;
         self.passphrase_input.zeroize();
+        self.decrypt_passphrase_input.zeroize();
     }
 }
 
@@ -427,6 +448,18 @@ fn pump(state: &mut AppState, ctx: &egui::Context) {
 fn pump_with_ui(state: &mut AppState, ui_state: &mut DashboardUiState, ctx: &egui::Context) {
     match state {
         AppState::Ready => {
+            if !ui_state.decrypt_modal_open && !ctx.wants_keyboard_input() {
+                ctx.input(|i| {
+                    if i.key_pressed(egui::Key::Escape) && ui_state.show_help {
+                        ui_state.show_help = false;
+                    } else if i.key_pressed(egui::Key::D) {
+                        open_decrypt_modal(ui_state);
+                    } else if i.key_pressed(egui::Key::F1) || i.key_pressed(egui::Key::Questionmark)
+                    {
+                        ui_state.show_help = !ui_state.show_help;
+                    }
+                });
+            }
             egui::CentralPanel::default().show(ctx, |ui| {
                 match scanning::render_tactical_scanner_interactive(
                     ui,
@@ -443,9 +476,17 @@ fn pump_with_ui(state: &mut AppState, ui_state: &mut DashboardUiState, ctx: &egu
                     scanning::ScannerAction::RunSensor(sensor_id) => {
                         ui_state.pending_sensor_run = Some(sensor_id);
                     }
+                    scanning::ScannerAction::OpenDecrypt => {
+                        open_decrypt_modal(ui_state);
+                    }
+                    scanning::ScannerAction::ToggleHelp => {
+                        ui_state.show_help = !ui_state.show_help;
+                    }
                     scanning::ScannerAction::None => {}
                 }
             });
+            render_help_modal(ctx, ui_state);
+            render_decrypt_modal(ctx, state, ui_state);
         }
         AppState::Scanning {
             progress_rx,
@@ -525,6 +566,7 @@ fn pump_with_ui(state: &mut AppState, ui_state: &mut DashboardUiState, ctx: &egu
                     ui_state,
                 );
             });
+            render_decrypt_modal(ctx, state, ui_state);
         }
         AppState::Failed { message } => {
             egui::CentralPanel::default().show(ctx, |ui| {
@@ -556,29 +598,58 @@ fn render_dashboard(
         0.0
     };
 
-    // Global cockpit shortcuts (suppressed while typing into filter or passphrase modal)
+    // Global cockpit shortcuts (suppressed while typing into filter or while a modal is open)
     let ctx = ui.ctx().clone();
     let wants_kb = ctx.wants_keyboard_input();
+    let modal_open = ui_state.decrypt_modal_open || ui_state.passphrase_modal_open;
+    let prev_tab = *selected_tab;
     ctx.input(|i| {
         if i.key_pressed(egui::Key::Escape) {
-            if ui_state.passphrase_modal_open {
-                use zeroize::Zeroize;
-                ui_state.passphrase_input.zeroize();
-                ui_state.passphrase_modal_open = false;
-            } else if ui_state.show_help {
-                ui_state.show_help = false;
-            } else if ui_state.filter_active {
-                ui_state.filter_active = false;
-                ui_state.filter_query.clear();
+            if !modal_open {
+                if ui_state.show_help {
+                    ui_state.show_help = false;
+                } else if ui_state.filter_active {
+                    ui_state.filter_active = false;
+                    ui_state.filter_query.clear();
+                }
             }
-        } else if !wants_kb {
+        } else if !modal_open && !wants_kb {
             if (i.modifiers.ctrl && i.key_pressed(egui::Key::F)) || i.key_pressed(egui::Key::Slash)
             {
                 ui_state.filter_active = true;
+                ui_state.filter_focus_requested = true;
             } else if i.key_pressed(egui::Key::F1) || i.key_pressed(egui::Key::Questionmark) {
                 ui_state.show_help = !ui_state.show_help;
             } else if i.key_pressed(egui::Key::R) {
                 ui_state.rescan_requested = true;
+            } else if !i.modifiers.ctrl && i.key_pressed(egui::Key::D) {
+                open_decrypt_modal(ui_state);
+            } else if !i.modifiers.ctrl && i.key_pressed(egui::Key::E) {
+                ui_state.export_target = PendingExportTarget::Dat;
+                ui_state.passphrase_modal_open = true;
+                ui_state.passphrase_focus_requested = true;
+            } else if i.key_pressed(egui::Key::J) || i.key_pressed(egui::Key::ArrowDown) {
+                ui_state.scroll_offset_y =
+                    (ui_state.scroll_offset_y + 48.0).min(ui_state.scroll_max_y.max(0.0));
+            } else if i.key_pressed(egui::Key::K) || i.key_pressed(egui::Key::ArrowUp) {
+                ui_state.scroll_offset_y = (ui_state.scroll_offset_y - 48.0).max(0.0);
+            } else if (i.modifiers.ctrl && i.key_pressed(egui::Key::D))
+                || i.key_pressed(egui::Key::PageDown)
+            {
+                ui_state.scroll_offset_y =
+                    (ui_state.scroll_offset_y + 280.0).min(ui_state.scroll_max_y.max(0.0));
+            } else if (i.modifiers.ctrl && i.key_pressed(egui::Key::U))
+                || i.key_pressed(egui::Key::PageUp)
+            {
+                ui_state.scroll_offset_y = (ui_state.scroll_offset_y - 280.0).max(0.0);
+            } else if i.key_pressed(egui::Key::Home)
+                || (i.key_pressed(egui::Key::G) && !i.modifiers.shift)
+            {
+                ui_state.scroll_offset_y = 0.0;
+            } else if i.key_pressed(egui::Key::End)
+                || (i.key_pressed(egui::Key::G) && i.modifiers.shift)
+            {
+                ui_state.scroll_offset_y = ui_state.scroll_max_y.max(0.0);
             }
         }
     });
@@ -593,7 +664,12 @@ fn render_dashboard(
             &mut ui_state.light_theme,
         );
         ui.add_space(8.0);
-        tabs::process_tab_hotkeys(ui.ctx(), selected_tab);
+        if !modal_open {
+            tabs::process_tab_hotkeys(ui.ctx(), selected_tab);
+        }
+        if *selected_tab != prev_tab {
+            ui_state.scroll_offset_y = 0.0;
+        }
         tabs::render_tab_bar(ui, selected_tab);
         if ui_state.filter_active {
             let pal = theme::active_palette(ui.ctx());
@@ -607,11 +683,12 @@ fn render_dashboard(
                 );
                 let resp = ui.add(
                     egui::TextEdit::singleline(&mut ui_state.filter_query)
-                        .hint_text("Filter findings by keyword (Esc to clear)...")
+                        .hint_text("Filter findings by keyword (Enter to lock, Esc to clear)...")
                         .desired_width(360.0),
                 );
-                if ui_state.filter_query.is_empty() {
+                if ui_state.filter_focus_requested {
                     resp.request_focus();
+                    ui_state.filter_focus_requested = false;
                 }
                 if ui.button("[CLEAR]").clicked() {
                     ui_state.filter_query.clear();
@@ -630,28 +707,37 @@ fn render_dashboard(
     // 3. Central Tab Content Viewport
     let filter_q = ui_state.filter_query.trim().to_ascii_lowercase();
     egui::CentralPanel::default().show_inside(ui, |ui| {
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            ui.add_space(8.0);
-            match *selected_tab {
-                tabs::DashboardTab::Overview => {
-                    render_overview_tab(ui, snapshot, &filter_q, ui_state.guided_mode, selected_tab)
+        let scroll_out = egui::ScrollArea::vertical()
+            .vertical_scroll_offset(ui_state.scroll_offset_y)
+            .show(ui, |ui| {
+                ui.add_space(8.0);
+                match *selected_tab {
+                    tabs::DashboardTab::Overview => render_overview_tab(
+                        ui,
+                        snapshot,
+                        &filter_q,
+                        ui_state.guided_mode,
+                        selected_tab,
+                    ),
+                    tabs::DashboardTab::EdrRadar => render_edr_radar_tab(ui, snapshot),
+                    tabs::DashboardTab::StigArmor => render_stig_armor_tab(ui, snapshot),
+                    tabs::DashboardTab::MitreAttack => {
+                        render_mitre_attack_tab(ui, snapshot, &matrix, &afi_map)
+                    }
+                    tabs::DashboardTab::ChainOfCustody => render_custody_tab(ui, snapshot),
+                    tabs::DashboardTab::PocketBrain => {
+                        render_pocket_brain_tab(ui, snapshot, inspector_view)
+                    }
+                    tabs::DashboardTab::KernelPqc => render_kernel_pqc_tab(ui, snapshot, &filter_q),
+                    tabs::DashboardTab::Playbook => visualizers::render_playbook_view(
+                        ui, snapshot, &matrix, &afi_map, &filter_q,
+                    ),
                 }
-                tabs::DashboardTab::EdrRadar => render_edr_radar_tab(ui, snapshot),
-                tabs::DashboardTab::StigArmor => render_stig_armor_tab(ui, snapshot),
-                tabs::DashboardTab::MitreAttack => {
-                    render_mitre_attack_tab(ui, snapshot, &matrix, &afi_map)
-                }
-                tabs::DashboardTab::ChainOfCustody => render_custody_tab(ui, snapshot),
-                tabs::DashboardTab::PocketBrain => {
-                    render_pocket_brain_tab(ui, snapshot, inspector_view)
-                }
-                tabs::DashboardTab::KernelPqc => render_kernel_pqc_tab(ui, snapshot, &filter_q),
-                tabs::DashboardTab::Playbook => {
-                    visualizers::render_playbook_view(ui, snapshot, &matrix, &afi_map, &filter_q)
-                }
-            }
-            ui.add_space(20.0);
-        });
+                ui.add_space(20.0);
+            });
+        ui_state.scroll_offset_y = scroll_out.state.offset.y;
+        ui_state.scroll_max_y =
+            (scroll_out.content_size.y - scroll_out.inner_rect.height()).max(0.0);
     });
 
     // 4. Optional Modal Overlays (Masked Passphrase + Keybinding Help)
@@ -1302,6 +1388,9 @@ fn render_passphrase_modal(
     let pal = theme::active_palette(ctx);
     let mut close_modal = false;
     let mut submit = false;
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        close_modal = true;
+    }
     let prompt_caption = match ui_state.export_target {
         PendingExportTarget::Dat => {
             "Enter a transport passphrase to seal the CRTXPQC1 (.dat) + ZeroClaw envelope:"
@@ -1328,23 +1417,27 @@ fn render_passphrase_modal(
                     .desired_width(340.0)
                     .hint_text("Transport passphrase..."),
             );
-            resp.request_focus();
-            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                submit = true;
+            if ui_state.passphrase_focus_requested {
+                resp.request_focus();
+                ui_state.passphrase_focus_requested = false;
             }
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                if ui
-                    .button(egui::RichText::new("SEAL & EXPORT").color(pal.text_primary))
-                    .clicked()
-                {
+                let seal_btn =
+                    ui.button(egui::RichText::new("SEAL & EXPORT [Enter]").color(pal.text_primary));
+                let cancel_btn =
+                    ui.button(egui::RichText::new("CANCEL [Esc]").color(pal.text_primary));
+                if seal_btn.clicked() {
                     submit = true;
                 }
-                if ui
-                    .button(egui::RichText::new("CANCEL").color(pal.text_primary))
-                    .clicked()
-                {
+                if cancel_btn.clicked() {
                     close_modal = true;
+                }
+                if !close_modal
+                    && !cancel_btn.has_focus()
+                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                {
+                    submit = true;
                 }
             });
         });
@@ -1384,8 +1477,19 @@ fn render_help_modal(ctx: &egui::Context, ui_state: &mut DashboardUiState) {
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ctx, |ui| {
             let shortcuts = [
-                ("1-8 / <- ->", "Switch or cycle between 8 operational tabs"),
-                ("Ctrl+F / /", "Toggle live keyword filter bar"),
+                (
+                    "1-8 / h l / <- ->",
+                    "Switch or cycle between 8 operational tabs",
+                ),
+                ("j k / Up Down", "Scroll viewport down / up (Vim keys)"),
+                (
+                    "Ctrl+D / Ctrl+U",
+                    "Scroll half-page down / up (or PageDown / PageUp)",
+                ),
+                ("g / G", "Jump to top / bottom of viewport (or Home / End)"),
+                ("/ / Ctrl+F", "Toggle live keyword filter bar"),
+                ("D", "Open Decrypt modal (.dat / .txt.dat; Ctrl+O browse)"),
+                ("E", "Open Export DAT passphrase modal"),
                 ("R", "Re-run full 19-sensor audit"),
                 ("? / F1", "Toggle this shortcut overlay"),
                 ("Esc", "Close active modal or clear filter"),
@@ -1393,7 +1497,7 @@ fn render_help_modal(ctx: &egui::Context, ui_state: &mut DashboardUiState) {
             for (k, desc) in shortcuts {
                 ui.horizontal(|ui| {
                     ui.label(
-                        egui::RichText::new(format!("{k:<12}"))
+                        egui::RichText::new(format!("{k:<18}"))
                             .monospace()
                             .strong()
                             .color(pal.accent),
@@ -1406,6 +1510,356 @@ fn render_help_modal(ctx: &egui::Context, ui_state: &mut DashboardUiState) {
                 ui_state.show_help = false;
             }
         });
+}
+
+fn open_decrypt_modal(ui_state: &mut DashboardUiState) {
+    use zeroize::Zeroize;
+    ui_state.decrypt_passphrase_input.zeroize();
+    ui_state.decrypt_status = None;
+    ui_state.decrypt_preview_text = None;
+    ui_state.decrypt_modal_open = true;
+    ui_state.decrypt_focus_requested = true;
+}
+
+fn close_decrypt_modal(ui_state: &mut DashboardUiState) {
+    use zeroize::Zeroize;
+    ui_state.decrypt_passphrase_input.zeroize();
+    ui_state.decrypt_modal_open = false;
+}
+
+fn decrypted_output_path(vault_path: &str, is_json: bool) -> String {
+    let trimmed = vault_path.trim();
+    let stem = trimmed
+        .strip_suffix(".dat")
+        .or_else(|| trimmed.strip_suffix(".bin"))
+        .unwrap_or(trimmed);
+    if is_json {
+        let clean = stem.strip_suffix(".json").unwrap_or(stem);
+        format!("{clean}.decrypted.json")
+    } else {
+        let clean = stem.strip_suffix(".txt").unwrap_or(stem);
+        format!("{clean}.decrypted.txt")
+    }
+}
+
+fn write_decrypted_file(out_path: &str, plaintext: &str) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(out_path)
+            .map_err(|e| format!("Write failed: {e}"))?;
+        f.write_all(plaintext.as_bytes())
+            .map_err(|e| format!("Write failed: {e}"))
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(out_path, plaintext.as_bytes()).map_err(|e| format!("Write failed: {e}"))
+    }
+}
+
+fn execute_decrypt_vault(
+    state: &mut AppState,
+    ui_state: &mut DashboardUiState,
+    load_into_cockpit: bool,
+) {
+    use zeroize::Zeroize;
+    let vault_path = ui_state.decrypt_vault_path.trim().to_string();
+    if vault_path.is_empty() {
+        ui_state.decrypt_status = Some((false, "Select or enter a .dat file path.".to_string()));
+        return;
+    }
+
+    let pass = ui_state.decrypt_passphrase_input.trim().to_string();
+    let pass_opt = if pass.is_empty() {
+        None
+    } else {
+        Some(pass.as_str())
+    };
+    let result =
+        crate::decoder::decode_file_with_passphrase(std::path::Path::new(&vault_path), pass_opt);
+    ui_state.decrypt_passphrase_input.zeroize();
+
+    match result {
+        Ok(plaintext) => {
+            if load_into_cockpit && let Ok(snapshot) = serde_json::from_str::<Snapshot>(&plaintext)
+            {
+                *state = AppState::Dashboard {
+                    snapshot,
+                    export_status: Some(format!("DECRYPTED & LOADED: {vault_path}")),
+                    selected_tab: tabs::DashboardTab::Overview,
+                    inspector_view: preview::InspectorView::default(),
+                };
+                ui_state.decrypt_modal_open = false;
+                ui_state.decrypt_preview_text = None;
+                ui_state.decrypt_status = None;
+                ui_state.last_export_dir = std::path::Path::new(&vault_path)
+                    .parent()
+                    .map(|p| p.to_path_buf());
+                return;
+            }
+
+            let is_json = serde_json::from_str::<serde_json::Value>(&plaintext).is_ok();
+            let out_path = decrypted_output_path(&vault_path, is_json);
+            match write_decrypted_file(&out_path, &plaintext) {
+                Ok(()) => {
+                    ui_state.decrypt_status = Some((true, format!("Decrypted -> {out_path}")));
+                    ui_state.decrypt_preview_text = Some(plaintext);
+                    ui_state.last_export_dir = std::path::Path::new(&out_path)
+                        .parent()
+                        .map(|p| p.to_path_buf());
+                }
+                Err(e) => {
+                    ui_state.decrypt_status = Some((false, e));
+                }
+            }
+        }
+        Err(e) => {
+            ui_state.decrypt_status = Some((false, format!("Decryption failed: {e}")));
+        }
+    }
+}
+
+fn render_decrypt_modal(
+    ctx: &egui::Context,
+    state: &mut AppState,
+    ui_state: &mut DashboardUiState,
+) {
+    if !ui_state.decrypt_modal_open {
+        return;
+    }
+
+    let pal = theme::active_palette(ctx);
+    let mut do_load = false;
+    let mut do_save = false;
+    let mut do_cancel = false;
+    let mut browse_vault = false;
+
+    ctx.input(|i| {
+        if i.key_pressed(egui::Key::Escape) {
+            do_cancel = true;
+        } else if i.modifiers.ctrl && i.key_pressed(egui::Key::O) {
+            browse_vault = true;
+        } else if i.modifiers.ctrl && i.key_pressed(egui::Key::S) {
+            do_save = true;
+        }
+    });
+
+    egui::Window::new("DECRYPT SEALED REPORT (.DAT / .TXT.DAT)")
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ctx, |ui| {
+            ui.set_min_width(500.0);
+            ui.label(
+                egui::RichText::new(
+                    "Supports CRTXPQC1 (ML-KEM-1024 + AES-256-GCM) and legacy pre-PQC .dat files. (Tab cycles fields · Ctrl+O Browse · Ctrl+S Save)",
+                )
+                .small()
+                .color(pal.text_muted),
+            );
+            ui.add_space(8.0);
+            ui.label("Encrypted Report File (.dat / .txt.dat):");
+            let mut browse_focused = false;
+            ui.horizontal(|ui| {
+                let path_resp = ui.add(
+                    egui::TextEdit::singleline(&mut ui_state.decrypt_vault_path)
+                        .desired_width(390.0)
+                        .hint_text("Select or paste path to sealed .dat file..."),
+                );
+                if ui_state.decrypt_focus_requested && ui_state.decrypt_vault_path.trim().is_empty()
+                {
+                    path_resp.request_focus();
+                    ui_state.decrypt_focus_requested = false;
+                }
+                let browse_btn = ui.button("BROWSE... [Ctrl+O]");
+                browse_focused = browse_btn.has_focus();
+                if browse_btn.clicked() {
+                    browse_vault = true;
+                }
+            });
+
+            ui.add_space(8.0);
+            ui.label("Transport Passphrase (leave empty for Windows host-bound .dat):");
+            let key_resp = ui.add(
+                egui::TextEdit::singleline(&mut ui_state.decrypt_passphrase_input)
+                    .password(true)
+                    .desired_width(480.0)
+                    .hint_text("Passphrase..."),
+            );
+            if ui_state.decrypt_focus_requested {
+                key_resp.request_focus();
+                ui_state.decrypt_focus_requested = false;
+            }
+
+            if let Some((ok, ref msg)) = ui_state.decrypt_status {
+                ui.add_space(6.0);
+                let color = if ok { pal.emerald } else { pal.crimson };
+                ui.colored_label(color, msg);
+            }
+
+            if let Some(ref preview) = ui_state.decrypt_preview_text {
+                ui.add_space(6.0);
+                egui::ScrollArea::vertical()
+                    .max_height(160.0)
+                    .show(ui, |ui| {
+                        ui.monospace(preview);
+                    });
+            }
+
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                let load_btn = ui.button(
+                    egui::RichText::new("DECRYPT & LOAD COCKPIT [Enter]")
+                        .color(pal.emerald)
+                        .strong(),
+                );
+                let save_btn = ui.button(
+                    egui::RichText::new("DECRYPT & SAVE FILE [Ctrl+S]").color(pal.text_primary),
+                );
+                let cancel_btn =
+                    ui.button(egui::RichText::new("CANCEL [Esc]").color(pal.text_primary));
+                if load_btn.clicked() {
+                    do_load = true;
+                }
+                if save_btn.clicked() {
+                    do_save = true;
+                }
+                if cancel_btn.clicked() {
+                    do_cancel = true;
+                }
+                if !do_cancel
+                    && !browse_focused
+                    && !save_btn.has_focus()
+                    && !cancel_btn.has_focus()
+                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                {
+                    do_load = true;
+                }
+            });
+        });
+
+    if browse_vault
+        && let Some(selected) = pick_file_dialog(
+            "Select Sealed Cortex Report",
+            "Cortex Reports (*.dat;*.bin)\0*.dat;*.bin\0All Files (*.*)\0*.*\0\0",
+        )
+    {
+        ui_state.decrypt_vault_path = selected;
+    }
+
+    if do_load {
+        execute_decrypt_vault(state, ui_state, true);
+    } else if do_save {
+        execute_decrypt_vault(state, ui_state, false);
+    } else if do_cancel {
+        close_decrypt_modal(ui_state);
+    }
+}
+
+/// Opens the native OS open-file dialog without external crate dependencies.
+fn pick_file_dialog(title: &str, filter_spec: &str) -> Option<String> {
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        struct OpenFileNameW {
+            l_struct_size: u32,
+            hwnd_owner: usize,
+            h_instance: usize,
+            lpstr_filter: *const u16,
+            lpstr_custom_filter: *mut u16,
+            n_max_custom_filter: u32,
+            n_filter_index: u32,
+            lpstr_file: *mut u16,
+            n_max_file: u32,
+            lpstr_file_title: *mut u16,
+            n_max_file_title: u32,
+            lpstr_initial_dir: *const u16,
+            lpstr_title: *const u16,
+            flags: u32,
+            n_file_offset: u16,
+            n_file_extension: u16,
+            lpstr_def_ext: *const u16,
+            l_cust_data: isize,
+            lpfn_hook: usize,
+            lp_template_name: *const u16,
+            pv_reserved: *mut core::ffi::c_void,
+            dw_reserved: u32,
+            flags_ex: u32,
+        }
+
+        #[link(name = "comdlg32")]
+        unsafe extern "system" {
+            fn GetOpenFileNameW(lpofn: *mut OpenFileNameW) -> i32;
+        }
+
+        const OFN_PATHMUSTEXIST: u32 = 0x0000_0800;
+        const OFN_FILEMUSTEXIST: u32 = 0x0000_1000;
+        const OFN_NOCHANGEDIR: u32 = 0x0000_0008;
+
+        let filter_w: Vec<u16> = filter_spec.encode_utf16().collect();
+        let title_w: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut file_buf = vec![0u16; 4096];
+
+        let mut ofn = OpenFileNameW {
+            l_struct_size: std::mem::size_of::<OpenFileNameW>() as u32,
+            hwnd_owner: 0,
+            h_instance: 0,
+            lpstr_filter: filter_w.as_ptr(),
+            lpstr_custom_filter: std::ptr::null_mut(),
+            n_max_custom_filter: 0,
+            n_filter_index: 1,
+            lpstr_file: file_buf.as_mut_ptr(),
+            n_max_file: file_buf.len() as u32,
+            lpstr_file_title: std::ptr::null_mut(),
+            n_max_file_title: 0,
+            lpstr_initial_dir: std::ptr::null(),
+            lpstr_title: title_w.as_ptr(),
+            flags: OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR,
+            n_file_offset: 0,
+            n_file_extension: 0,
+            lpstr_def_ext: std::ptr::null(),
+            l_cust_data: 0,
+            lpfn_hook: 0,
+            lp_template_name: std::ptr::null(),
+            pv_reserved: std::ptr::null_mut(),
+            dw_reserved: 0,
+            flags_ex: 0,
+        };
+
+        let ok = unsafe { GetOpenFileNameW(&mut ofn) };
+        if ok != 0 {
+            let end = file_buf
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(file_buf.len());
+            let selected = String::from_utf16_lossy(&file_buf[..end]);
+            if !selected.trim().is_empty() {
+                return Some(selected);
+            }
+        }
+        None
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = filter_spec;
+        if let Ok(out) = std::process::Command::new("zenity")
+            .args(["--file-selection", &format!("--title={title}")])
+            .output()
+            && out.status.success()
+        {
+            let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !p.is_empty() {
+                return Some(p);
+            }
+        }
+        None
+    }
 }
 
 /// Persistent footer with report export controls.
@@ -1425,15 +1879,18 @@ fn render_footer(
 
         if ui
             .button(
-                egui::RichText::new("EXPORT DAT")
+                egui::RichText::new("EXPORT DAT [E]")
                     .strong()
                     .color(pal.text_primary),
             )
-            .on_hover_text("Prompt for passphrase and seal CRTXPQC1 .dat + custody seal")
+            .on_hover_text(
+                "Prompt for passphrase and seal CRTXPQC1 .dat + custody seal (Hotkey: E)",
+            )
             .clicked()
         {
             ui_state.export_target = PendingExportTarget::Dat;
             ui_state.passphrase_modal_open = true;
+            ui_state.passphrase_focus_requested = true;
         }
 
         if ui
@@ -1447,11 +1904,26 @@ fn render_footer(
         {
             ui_state.export_target = PendingExportTarget::EncryptedTxt;
             ui_state.passphrase_modal_open = true;
+            ui_state.passphrase_focus_requested = true;
         }
 
         if ui
             .button(
-                egui::RichText::new("RESCAN")
+                egui::RichText::new("DECRYPT [D]")
+                    .strong()
+                    .color(pal.text_primary),
+            )
+            .on_hover_text(
+                "Decrypt a sealed .dat or .txt.dat report into the cockpit or file (Hotkey: D)",
+            )
+            .clicked()
+        {
+            open_decrypt_modal(ui_state);
+        }
+
+        if ui
+            .button(
+                egui::RichText::new("RESCAN [R]")
                     .strong()
                     .color(pal.text_primary),
             )
@@ -1474,12 +1946,23 @@ fn render_footer(
         }
 
         if ui
-            .button(egui::RichText::new("?").strong().color(pal.text_primary))
-            .on_hover_text("Keyboard shortcuts (Hotkey: ? or F1)")
+            .button(
+                egui::RichText::new("[?] KEYS")
+                    .strong()
+                    .color(pal.text_primary),
+            )
+            .on_hover_text("Keyboard & Vim shortcuts (Hotkey: ? or F1)")
             .clicked()
         {
             ui_state.show_help = !ui_state.show_help;
         }
+
+        ui.label(
+            egui::RichText::new("[1-8][h/l] Tabs · [j/k][g/G] Scroll · [/] Filter")
+                .small()
+                .monospace()
+                .color(pal.text_muted),
+        );
 
         if let Some(dir) = &ui_state.last_export_dir
             && ui
@@ -1512,7 +1995,7 @@ fn render_footer(
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let pal = theme::active_palette(ui.ctx());
-            ui.label(egui::RichText::new("v1.0.0").small().color(pal.text_muted));
+            ui.label(egui::RichText::new("v1.1.0").small().color(pal.text_muted));
         });
     });
     ui.add_space(10.0);
@@ -1684,20 +2167,16 @@ mod tests {
             selected_tab: tabs::DashboardTab::KernelPqc,
             inspector_view: preview::InspectorView::default(),
         };
-        let mut ui_state = DashboardUiState {
-            filter_active: true,
-            filter_query: "pqc".to_string(),
-            show_help: true,
-            passphrase_modal_open: true,
-            passphrase_input: "secret".to_string(),
-            export_target: PendingExportTarget::EncryptedTxt,
-            last_export_dir: Some(std::path::PathBuf::from(".")),
-            rescan_requested: false,
-            pending_sensor_run: None,
-            return_to_scanner: false,
-            guided_mode: true,
-            light_theme: true,
-        };
+        let mut ui_state = DashboardUiState::default();
+        ui_state.filter_active = true;
+        ui_state.filter_query = "pqc".to_string();
+        ui_state.show_help = true;
+        ui_state.passphrase_modal_open = true;
+        ui_state.passphrase_input = "secret".to_string();
+        ui_state.export_target = PendingExportTarget::EncryptedTxt;
+        ui_state.last_export_dir = Some(std::path::PathBuf::from("."));
+        ui_state.guided_mode = true;
+        ui_state.light_theme = true;
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             pump_with_ui(&mut state, &mut ui_state, ctx);
@@ -1713,5 +2192,138 @@ mod tests {
             pump_with_ui(&mut state, &mut ui_state, ctx);
         });
         assert!(matches!(state, AppState::Ready));
+    }
+
+    #[test]
+    fn gui_decrypt_modal_loads_pqc_dat_into_cockpit() {
+        let dir = std::env::temp_dir().join(format!("cortex_gui_decrypt_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let snapshot = sample(0.88);
+        let sealed_path =
+            crate::exporter::export_encrypted(&snapshot, &dir, Some("gui-secret-2026")).unwrap();
+
+        let mut state = AppState::Ready;
+        let mut ui_state = DashboardUiState::default();
+        open_decrypt_modal(&mut ui_state);
+        assert!(ui_state.decrypt_modal_open);
+        ui_state.decrypt_vault_path = sealed_path.to_string_lossy().into_owned();
+        ui_state.decrypt_passphrase_input = "gui-secret-2026".to_string();
+
+        execute_decrypt_vault(&mut state, &mut ui_state, true);
+        assert!(!ui_state.decrypt_modal_open);
+        assert!(ui_state.decrypt_passphrase_input.is_empty());
+        assert!(matches!(state, AppState::Dashboard { .. }));
+        if let AppState::Dashboard {
+            snapshot: loaded,
+            export_status,
+            ..
+        } = state
+        {
+            assert!((loaded.confidence_score - 0.88).abs() < 0.001);
+            assert!(
+                export_status
+                    .unwrap_or_default()
+                    .contains("DECRYPTED & LOADED")
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gui_decrypt_modal_esc_and_enter_work_on_ready_state() {
+        let dir =
+            std::env::temp_dir().join(format!("cortex_gui_decrypt_keys_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let snapshot = sample(0.91);
+        let sealed_path =
+            crate::exporter::export_encrypted(&snapshot, &dir, Some("key-test-2026")).unwrap();
+
+        let mut state = AppState::Ready;
+        let mut ui_state = DashboardUiState::default();
+        open_decrypt_modal(&mut ui_state);
+        assert!(ui_state.decrypt_modal_open);
+
+        let ctx = egui::Context::default();
+        let mut esc_input = egui::RawInput::default();
+        esc_input.events.push(egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        let _ = ctx.run(esc_input, |ctx| {
+            pump_with_ui(&mut state, &mut ui_state, ctx);
+        });
+        assert!(!ui_state.decrypt_modal_open);
+
+        open_decrypt_modal(&mut ui_state);
+        ui_state.decrypt_vault_path = sealed_path.to_string_lossy().into_owned();
+        ui_state.decrypt_passphrase_input = "key-test-2026".to_string();
+        let mut enter_input = egui::RawInput::default();
+        enter_input.events.push(egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        let _ = ctx.run(enter_input, |ctx| {
+            pump_with_ui(&mut state, &mut ui_state, ctx);
+        });
+        assert!(!ui_state.decrypt_modal_open);
+        assert!(matches!(state, AppState::Dashboard { .. }));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gui_vim_keys_switch_tabs_and_scroll_dashboard() {
+        let mut state = AppState::Dashboard {
+            snapshot: sample(0.75),
+            export_status: None,
+            selected_tab: tabs::DashboardTab::Overview,
+            inspector_view: preview::InspectorView::default(),
+        };
+        let mut ui_state = DashboardUiState::default();
+        let ctx = egui::Context::default();
+
+        // First frame establishes scroll_max_y
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            pump_with_ui(&mut state, &mut ui_state, ctx);
+        });
+
+        // Press 'l' -> next tab (EdrRadar)
+        let mut l_input = egui::RawInput::default();
+        l_input.events.push(egui::Event::Key {
+            key: egui::Key::L,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        let _ = ctx.run(l_input, |ctx| {
+            pump_with_ui(&mut state, &mut ui_state, ctx);
+        });
+        if let AppState::Dashboard { selected_tab, .. } = state {
+            assert_eq!(selected_tab, tabs::DashboardTab::EdrRadar);
+        }
+
+        // Press 'h' -> back to Overview
+        let mut h_input = egui::RawInput::default();
+        h_input.events.push(egui::Event::Key {
+            key: egui::Key::H,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        let _ = ctx.run(h_input, |ctx| {
+            pump_with_ui(&mut state, &mut ui_state, ctx);
+        });
+        if let AppState::Dashboard { selected_tab, .. } = state {
+            assert_eq!(selected_tab, tabs::DashboardTab::Overview);
+        }
     }
 }

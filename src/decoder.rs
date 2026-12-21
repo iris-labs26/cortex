@@ -1,14 +1,13 @@
 //! # CORTEX REPORT DECODER
 //!
-//! This utility serves as the authorized analyst tool for the Cortex security engine.
-//! It is responsible for the offline decryption and validation of sealed reports
-//! (.dat files) generated during field operations.
+//! Offline decryption and validation for sealed Cortex `.dat` and `.txt.dat`
+//! reports. Integrated directly into the unified `cortex` binary (`cortex --decode`
+//! and the GUI `DECRYPT` modal).
 //!
 //! ## Security Architecture
-//! The decoder mirrors the engine's security stack to ensure operational compatibility:
-//! * **Encryption:** AES-256-GCM (Authenticated Encryption).
-//! * **Integrity:** GCM authentication tags prevent unauthorized tampering of audit results.
-//! * **KDF:** Replicates the hardware-bound Key Derivation Function logic.
+//! * **Encryption:** Hybrid `ML-KEM-1024` + `HKDF-SHA256` + `AES-256-GCM` (`CRTXPQC1`)
+//!   with backward compatibility for legacy pre-PQC AES-256-GCM `.dat` envelopes.
+//! * **Integrity:** GCM authentication tags + deterministic 5-leaf SHA-256 Merkle tree.
 
 use aes_gcm::{
     Aes256Gcm, Key, Nonce,
@@ -20,43 +19,116 @@ use std::io::{self, IsTerminal};
 use std::path::Path;
 use zeroize::Zeroize;
 
-#[path = "../utils/crypto_helper.rs"]
-mod crypto_helper;
+use crate::exporter::{attestation, mitre};
+use crate::models;
+use crate::utils::{crypto_helper, prompt};
 
-#[path = "../utils/prompt.rs"]
-mod prompt;
+/// Maximum encrypted report size accepted by the decoder (32 MiB).
+pub const MAX_REPORT_BYTES: u64 = 32 * 1024 * 1024;
 
-#[path = "../models.rs"]
-mod models;
+/// Failure reasons returned while decoding a sealed `.dat` payload.
+#[derive(Debug)]
+pub enum DecodeFault {
+    TooSmall,
+    Decrypt(String),
+    Utf8(String),
+}
 
-#[path = "../exporter/attestation.rs"]
-mod attestation;
+/// Checks whether a file size is within the decoder limit.
+pub fn report_size_allowed(len: u64) -> bool {
+    len <= MAX_REPORT_BYTES
+}
 
-#[allow(dead_code)]
-#[path = "../exporter/mitre.rs"]
-mod mitre;
-
-/// The primary entry point for the decryption utility.
+/// Decodes and decrypts raw `.dat` bytes using an optional operator passphrase.
 ///
-/// Expectations:
-/// - A single command-line argument providing the path to a .dat report.
-fn main() {
-    let args: Vec<String> = env::args().collect();
-    if let Err(code) = run_decode(&args) {
-        std::process::exit(code);
+/// When `passphrase` is `None` or empty, falls back to host `MachineGuid` key derivation
+/// (Windows host-bound reports).
+pub fn decode_payload_with_passphrase(
+    data: &[u8],
+    passphrase: Option<&str>,
+) -> Result<String, DecodeFault> {
+    let magic = crypto_helper::PQC_ENVELOPE_MAGIC;
+    let effective = passphrase.filter(|value| !value.is_empty());
+    let mut classical_key = crypto_helper::derive_report_key_with(effective);
+
+    if data.starts_with(magic) {
+        let pqc_hdr = magic.len() + crypto_helper::MLKEM1024_CT_LEN;
+        if data.len() < pqc_hdr + 12 {
+            classical_key.zeroize();
+            return Err(DecodeFault::TooSmall);
+        }
+        let kem_ct = &data[magic.len()..pqc_hdr];
+        let mut hybrid_key = match crypto_helper::unseal_hybrid_mlkem1024(&classical_key, kem_ct) {
+            Some(k) => k,
+            None => {
+                classical_key.zeroize();
+                return Err(DecodeFault::Decrypt(
+                    "Invalid ML-KEM-1024 ciphertext".to_string(),
+                ));
+            }
+        };
+        classical_key.zeroize();
+        let key = Key::<Aes256Gcm>::from_slice(&hybrid_key);
+        let cipher = Aes256Gcm::new(key);
+        hybrid_key.zeroize();
+        let nonce = Nonce::from_slice(&data[pqc_hdr..pqc_hdr + 12]);
+        return match cipher.decrypt(nonce, &data[pqc_hdr + 12..]) {
+            Ok(plaintext) => {
+                String::from_utf8(plaintext).map_err(|error| DecodeFault::Utf8(error.to_string()))
+            }
+            Err(error) => Err(DecodeFault::Decrypt(error.to_string())),
+        };
+    }
+
+    if data.len() < 12 {
+        classical_key.zeroize();
+        return Err(DecodeFault::TooSmall);
+    }
+    let key = Key::<Aes256Gcm>::from_slice(&classical_key);
+    let cipher = Aes256Gcm::new(key);
+    classical_key.zeroize();
+    let nonce = Nonce::from_slice(&data[..12]);
+    match cipher.decrypt(nonce, &data[12..]) {
+        Ok(plaintext) => {
+            String::from_utf8(plaintext).map_err(|error| DecodeFault::Utf8(error.to_string()))
+        }
+        Err(error) => Err(DecodeFault::Decrypt(error.to_string())),
     }
 }
 
-fn run_decode(args: &[String]) -> Result<(), i32> {
-    if args.len() < 2 {
-        eprintln!("Usage: cortex-decode <path_to_report.dat> [--json | --llm-prompt]");
-        return Err(1);
+/// Reads and decrypts a sealed `.dat` / `.txt.dat` file for the GUI or CLI.
+pub fn decode_file_with_passphrase(
+    path: &Path,
+    passphrase: Option<&str>,
+) -> Result<String, String> {
+    let meta =
+        fs::metadata(path).map_err(|e| format!("Failed to read '{}': {e}", path.display()))?;
+    if !report_size_allowed(meta.len()) {
+        return Err("Report is larger than 32 MiB.".to_string());
     }
+    let data = fs::read(path).map_err(|e| format!("Failed to read '{}': {e}", path.display()))?;
+    match decode_payload_with_passphrase(&data, passphrase) {
+        Ok(plaintext) => Ok(plaintext),
+        Err(DecodeFault::TooSmall) => {
+            Err("File too small to be a valid sealed report.".to_string())
+        }
+        Err(DecodeFault::Utf8(e)) => Err(format!("Decrypted data is not valid UTF-8: {e}")),
+        Err(DecodeFault::Decrypt(e)) => Err(format!(
+            "Invalid passphrase, wrong host binding, or corrupted ciphertext ({e})."
+        )),
+    }
+}
 
+/// CLI entry point for `cortex --decode <path_to_report.dat> [--json | --llm-prompt]`.
+pub fn run_decode(args: &[String]) -> Result<(), i32> {
     let raw_json = args.iter().any(|arg| arg == "--json");
     let llm_prompt = args.iter().any(|arg| arg == "--llm-prompt");
-    let Some(input_path) = args.iter().skip(1).find(|arg| !arg.starts_with("--")) else {
-        eprintln!("Usage: cortex-decode <path_to_report.dat> [--json | --llm-prompt]");
+    let Some(input_path) = args
+        .iter()
+        .skip(1)
+        .find(|arg| !arg.starts_with("--") && arg.as_str() != "decode")
+    else {
+        eprintln!("Usage: cortex --decode <path_to_report.dat> [--json | --llm-prompt]");
         return Err(1);
     };
     if !Path::new(input_path).exists() {
@@ -182,11 +254,8 @@ fn run_decode(args: &[String]) -> Result<(), i32> {
     }
 }
 
-#[derive(Debug)]
-enum DecodeFault {
-    TooSmall,
-    Decrypt(String),
-    Utf8(String),
+fn passphrase_missing(value: Option<&str>) -> bool {
+    value.map(str::trim).unwrap_or("").is_empty()
 }
 
 fn score_bar(score: f32) -> String {
@@ -224,7 +293,7 @@ fn format_pillar_block(title: &str, body: &str) -> String {
 }
 
 /// Formats a decrypted `Snapshot` into a human-readable intelligence report.
-fn format_snapshot_intelligence(snapshot: &models::Snapshot) -> String {
+pub fn format_snapshot_intelligence(snapshot: &models::Snapshot) -> String {
     let mut out = String::new();
     out.push_str("Posture Summary:\n");
     out.push_str(&format!(
@@ -259,7 +328,7 @@ fn format_snapshot_intelligence(snapshot: &models::Snapshot) -> String {
 }
 
 /// Builds a paste-ready offline AI triage prompt from a decrypted `Snapshot`.
-fn format_llm_prompt(snapshot: &models::Snapshot) -> String {
+pub fn format_llm_prompt(snapshot: &models::Snapshot) -> String {
     let matrix = mitre::evaluate_mitre_matrix(snapshot);
     let afi_map = mitre::calculate_adversary_feasibility(&matrix);
     let hints = mitre::generate_embedding_hints(snapshot, &matrix);
@@ -320,70 +389,6 @@ fn decode_payload(data: &[u8]) -> Result<String, DecodeFault> {
     decode_payload_with_passphrase(data, env_passphrase.as_deref())
 }
 
-fn decode_payload_with_passphrase(
-    data: &[u8],
-    passphrase: Option<&str>,
-) -> Result<String, DecodeFault> {
-    let magic = crypto_helper::PQC_ENVELOPE_MAGIC;
-    let effective = passphrase.filter(|value| !value.is_empty());
-    let mut classical_key = crypto_helper::derive_report_key_with(effective);
-
-    if data.starts_with(magic) {
-        let pqc_hdr = magic.len() + crypto_helper::MLKEM1024_CT_LEN;
-        if data.len() < pqc_hdr + 12 {
-            classical_key.zeroize();
-            return Err(DecodeFault::TooSmall);
-        }
-        let kem_ct = &data[magic.len()..pqc_hdr];
-        let mut hybrid_key = match crypto_helper::unseal_hybrid_mlkem1024(&classical_key, kem_ct) {
-            Some(k) => k,
-            None => {
-                classical_key.zeroize();
-                return Err(DecodeFault::Decrypt(
-                    "Invalid ML-KEM-1024 ciphertext".to_string(),
-                ));
-            }
-        };
-        classical_key.zeroize();
-        let key = Key::<Aes256Gcm>::from_slice(&hybrid_key);
-        let cipher = Aes256Gcm::new(key);
-        hybrid_key.zeroize();
-        let nonce = Nonce::from_slice(&data[pqc_hdr..pqc_hdr + 12]);
-        return match cipher.decrypt(nonce, &data[pqc_hdr + 12..]) {
-            Ok(plaintext) => {
-                String::from_utf8(plaintext).map_err(|error| DecodeFault::Utf8(error.to_string()))
-            }
-            Err(error) => Err(DecodeFault::Decrypt(error.to_string())),
-        };
-    }
-
-    if data.len() < 12 {
-        classical_key.zeroize();
-        return Err(DecodeFault::TooSmall);
-    }
-    let key = Key::<Aes256Gcm>::from_slice(&classical_key);
-    let cipher = Aes256Gcm::new(key);
-    classical_key.zeroize();
-    let nonce = Nonce::from_slice(&data[..12]);
-    match cipher.decrypt(nonce, &data[12..]) {
-        Ok(plaintext) => {
-            String::from_utf8(plaintext).map_err(|error| DecodeFault::Utf8(error.to_string()))
-        }
-        Err(error) => Err(DecodeFault::Decrypt(error.to_string())),
-    }
-}
-
-fn passphrase_missing(value: Option<&str>) -> bool {
-    value.map(str::trim).unwrap_or("").is_empty()
-}
-
-const MAX_REPORT_BYTES: u64 = 32 * 1024 * 1024;
-
-fn report_size_allowed(len: u64) -> bool {
-    len <= MAX_REPORT_BYTES
-}
-
-/// Shared HKDF key. Same module the engine exporter compiles.
 #[cfg(test)]
 fn derive_report_key() -> [u8; 32] {
     crypto_helper::derive_report_key()
@@ -402,7 +407,6 @@ mod tests {
         assert!(!report_size_allowed(MAX_REPORT_BYTES + 1));
     }
 
-    /// Verifies that the KDF produces a high-entropy, consistent key.
     #[test]
     fn test_derive_report_key_sync() {
         let key = derive_report_key();
@@ -410,30 +414,25 @@ mod tests {
         assert!(key.iter().any(|&b| b != 0));
     }
 
-    /// Verifies the end-to-end encryption/decryption lifecycle.
     #[test]
     fn test_decryption_flow() {
         let key_bytes = derive_report_key();
         let key = Key::<Aes256Gcm>::from_slice(&key_bytes);
         let cipher = Aes256Gcm::new(key);
 
-        // Simulate a mock JSON audit payload.
         let plaintext = b"{\"status\": \"REPORT_OPERATIONAL\"}";
         let mut nonce_bytes = [0u8; 12];
         OsRng.fill_bytes(&mut nonce_bytes);
         let nonce = Nonce::from_slice(&nonce_bytes);
 
-        // Encrypt using the same parameters as exporter.rs.
         let ciphertext = cipher
             .encrypt(nonce, plaintext.as_ref())
             .expect("Encryption failed");
 
-        // Reconstruct the file payload: [NONCE][CIPHERTEXT]
         let mut file_payload = Vec::new();
         file_payload.extend_from_slice(&nonce_bytes);
         file_payload.extend_from_slice(&ciphertext);
 
-        // Verify the decoder can recover the original data.
         let extracted_nonce = Nonce::from_slice(&file_payload[..12]);
         let extracted_ciphertext = &file_payload[12..];
 
@@ -444,7 +443,6 @@ mod tests {
         assert_eq!(decrypted, plaintext);
     }
 
-    /// Verifies that the GCM authentication layer detects bit-level tampering.
     #[test]
     fn test_tamper_detection() {
         let key_bytes = derive_report_key();
@@ -457,13 +455,10 @@ mod tests {
         let nonce = Nonce::from_slice(&nonce_bytes);
 
         let mut ciphertext = cipher.encrypt(nonce, plaintext.as_ref()).unwrap();
-
-        // Perform a 'flip-the-bit' attack on the ciphertext.
         if let Some(byte) = ciphertext.get_mut(0) {
             *byte ^= 0xFF;
         }
 
-        // The MAC (Message Authentication Code) check should fail immediately.
         let result = cipher.decrypt(nonce, ciphertext.as_ref());
         assert!(result.is_err());
     }
@@ -548,13 +543,15 @@ mod tests {
 
     #[test]
     fn test_run_decode_cli_paths() {
-        // 1. Missing CLI argument
-        assert_eq!(run_decode(&["cortex-decode".to_string()]), Err(1));
+        assert_eq!(
+            run_decode(&["cortex".to_string(), "--decode".to_string()]),
+            Err(1)
+        );
 
-        // 2. Non-existent file
         assert_eq!(
             run_decode(&[
-                "cortex-decode".to_string(),
+                "cortex".to_string(),
+                "--decode".to_string(),
                 "/tmp/does_not_exist_cortex_99999.dat".to_string()
             ]),
             Err(1)
@@ -563,30 +560,29 @@ mod tests {
         let dir = env::temp_dir().join(format!("cortex_decode_test_{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
 
-        // 3. Valid snapshot file -> Ok(())
         let snap_path = dir.join("valid.dat");
         let snap_json = br#"{"watchers_summary":"none","armor_summary":"armor","surface_summary":"surface","vitals_summary":"vitals","confidence_score":0.9,"scrutiny_score":0.8}"#;
         fs::write(&snap_path, sealed(snap_json)).unwrap();
         assert_eq!(
             run_decode(&[
-                "cortex-decode".to_string(),
+                "cortex".to_string(),
+                "--decode".to_string(),
                 snap_path.to_string_lossy().to_string()
             ]),
             Ok(())
         );
 
-        // 4. Too small file -> Err(1)
         let small_path = dir.join("small.dat");
         fs::write(&small_path, [1u8, 2, 3]).unwrap();
         assert_eq!(
             run_decode(&[
-                "cortex-decode".to_string(),
+                "cortex".to_string(),
+                "--decode".to_string(),
                 small_path.to_string_lossy().to_string()
             ]),
             Err(1)
         );
 
-        // 5. Corrupted ciphertext -> Err(1)
         let bad_path = dir.join("corrupt.dat");
         let mut bad_bytes = sealed(b"hello");
         let last = bad_bytes.len() - 1;
@@ -594,18 +590,19 @@ mod tests {
         fs::write(&bad_path, bad_bytes).unwrap();
         assert_eq!(
             run_decode(&[
-                "cortex-decode".to_string(),
+                "cortex".to_string(),
+                "--decode".to_string(),
                 bad_path.to_string_lossy().to_string()
             ]),
             Err(1)
         );
 
-        // 6. Invalid UTF-8 decrypted payload -> Ok(())
         let utf8_path = dir.join("bad_utf8.dat");
         fs::write(&utf8_path, sealed(&[0xFF, 0xFE, 0xFD])).unwrap();
         assert_eq!(
             run_decode(&[
-                "cortex-decode".to_string(),
+                "cortex".to_string(),
+                "--decode".to_string(),
                 utf8_path.to_string_lossy().to_string()
             ]),
             Ok(())
@@ -619,7 +616,6 @@ mod tests {
         let secret = "operator-passphrase-2026";
         let plaintext = b"{\"status\":\"PASS_OK\"}";
 
-        // 1. Legacy AES-256-GCM envelope
         let classical_key = crypto_helper::derive_report_key_with(Some(secret));
         let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&classical_key));
         let mut nonce_bytes = [0u8; 12];
@@ -640,7 +636,6 @@ mod tests {
             "{\"status\":\"PASS_OK\"}"
         );
 
-        // 2. Hybrid CRTXPQC1 ML-KEM-1024 envelope
         let (kem_ct, hybrid_key) = crypto_helper::seal_hybrid_mlkem1024(&classical_key);
         let hybrid_cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&hybrid_key));
         let hybrid_ct = hybrid_cipher

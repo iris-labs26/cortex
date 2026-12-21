@@ -93,9 +93,13 @@ pub fn process_tab_hotkeys(ctx: &egui::Context, current_tab: &mut DashboardTab) 
             *current_tab = DashboardTab::PocketBrain;
         } else if i.key_pressed(Key::Num8) {
             *current_tab = DashboardTab::ChainOfCustody;
-        } else if i.key_pressed(Key::ArrowRight) {
+        } else if i.key_pressed(Key::ArrowRight)
+            || (!i.modifiers.ctrl && !i.modifiers.alt && i.key_pressed(Key::L))
+        {
             *current_tab = current_tab.step(1);
-        } else if i.key_pressed(Key::ArrowLeft) {
+        } else if i.key_pressed(Key::ArrowLeft)
+            || (!i.modifiers.ctrl && !i.modifiers.alt && i.key_pressed(Key::H))
+        {
             *current_tab = current_tab.step(-1);
         }
     });

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.1.0] - 2026-12-21 — Unified Binary & GUI Vault Decryption
+
+### Changed
+- **Unified Single-Binary Architecture (`cortex --decode` / `cortex decode`):**
+  - Merged `cortex-decode` into the primary `cortex` binary via `src/decoder.rs`, eliminating the separate executable while preserving `CRTXPQC1` (`ML-KEM-1024 + AES-256-GCM`) and legacy pre-PQC `.dat` decryption, 5-leaf Merkle verification, `--json`, and `--llm-prompt`.
+- **GUI Decrypt Modal (`DECRYPT (.DAT)` / `D`):**
+  - Added a `DECRYPT (.DAT)` button on the Ready/Scanner screen and a `DECRYPT` button (hotkey `D`) in the Dashboard footer with native OS file picker (`GetOpenFileNameW` on Windows, `zenity` on Linux), masked passphrase input with `zeroize`, **Decrypt & Load Cockpit** (loads `.dat` `Snapshot` into all 8 dashboard tabs), and **Decrypt & Save File** (`.decrypted.json` / `.decrypted.txt` with `0o600` POSIX permissions).
+
 ## [1.0.0] - 2026-12-14 — Initial Public Release
 
 ### Added
@@ -21,9 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **MITRE ATT&CK Mapping & Remediation Playbooks:**
   - Maps findings to MITRE ATT&CK techniques and computes per-tactic Adversary Feasibility Index (AFI) scores.
   - Generates platform-specific CAT I / II / III read-only remediation commands and verification queries.
-- **Cryptographic Report Sealing & Offline Decoder (`cortex-decode`):**
+- **Cryptographic Report Sealing & Unified Offline Decoder (`--decode` + GUI Decrypt):**
   - Seals reports using **Hybrid ML-KEM-1024 + HKDF-SHA256 + AES-256-GCM** (`CRTXPQC1` envelope) with interactive passphrase prompts.
   - Emits tamper-evident SHA-256 Merkle tree custody seals (`.seal.json`) with optional hardware TPM 2.0 PCR quotes.
-  - Standalone `cortex-decode` CLI verifies Merkle inclusion proofs, decrypts `.dat` payloads, and supports `--json` and `--llm-prompt` output.
+  - Unified `cortex --decode` CLI and GUI **`DECRYPT (.DAT)`** modal verify Merkle inclusion proofs, decrypt `.dat` / `.txt.dat` payloads, load snapshots into the 8-tab cockpit, and support `--json` and `--llm-prompt` output.
 - **Open-Source Community Baseline:**
   - Added MIT `LICENSE`, `CONTRIBUTING.md`, `SECURITY.md`, and standardized GitHub documentation.

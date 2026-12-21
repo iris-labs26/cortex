@@ -41,8 +41,8 @@ GRAY = "\033[0;90m"
 RESET = "\033[0m"
 
 WORKSPACE_ROOT = Path(__file__).resolve().parent.parent
-WIN_DIST = WORKSPACE_ROOT / "dist" / "cortex-1.0.0" / "windows-msvc"
-LINUX_DIST = WORKSPACE_ROOT / "dist" / "cortex-1.0.0" / "linux-musl"
+WIN_DIST = WORKSPACE_ROOT / "dist" / "cortex-1.1.0" / "windows-msvc"
+LINUX_DIST = WORKSPACE_ROOT / "dist" / "cortex-1.1.0" / "linux-musl"
 INTAKE_SCRIPT = WORKSPACE_ROOT / "integrations" / "zeroclaw" / "cortex_intake.py"
 
 def tactical_header(text: str):
@@ -64,10 +64,8 @@ def main():
     # GATE 1: Binary Existence & PE Structure Verification (cortex.exe)
     # -------------------------------------------------------------------------
     cortex_exe = WIN_DIST / "cortex.exe"
-    decode_exe = WIN_DIST / "cortex-decode.exe"
 
-    assert_gate("G-01", f"Cortex engine PE32+ binary present ({cortex_exe.name}, {cortex_exe.stat().st_size:,} bytes)", cortex_exe.is_file() and cortex_exe.stat().st_size > 0)
-    assert_gate("G-01", f"Cortex decode PE32+ binary present ({decode_exe.name}, {decode_exe.stat().st_size:,} bytes)", decode_exe.is_file() and decode_exe.stat().st_size > 0)
+    assert_gate("G-01", f"Cortex unified PE32+ binary present ({cortex_exe.name}, {cortex_exe.stat().st_size:,} bytes)", cortex_exe.is_file() and cortex_exe.stat().st_size > 0)
 
     # Validate PE32+ headers via struct
     with open(cortex_exe, "rb") as f:
@@ -95,11 +93,10 @@ def main():
     # GATE 3: Autonomous Headless Reconnaissance & portable Execution
     # -------------------------------------------------------------------------
     cortex_bin = LINUX_DIST / "cortex"
-    decode_bin = LINUX_DIST / "cortex-decode"
     if not cortex_bin.is_file():
         # Fallback to target release
         cortex_bin = WORKSPACE_ROOT / "target" / "x86_64-unknown-linux-musl" / "release" / "cortex"
-        decode_bin = WORKSPACE_ROOT / "target" / "x86_64-unknown-linux-musl" / "release" / "cortex-decode"
+    decode_bin = cortex_bin
 
     assert_gate("G-03", f"Cortex audit engine available ({cortex_bin.name})", cortex_bin.is_file())
     
@@ -135,14 +132,14 @@ def main():
     # -------------------------------------------------------------------------
     # GATE 5: Merkle Tree Leaf Inclusion Proof Attestation (cortex-decode)
     # -------------------------------------------------------------------------
-    print(f"\n{YELLOW}[*] Authenticating Merkle tree with cortex-decode...{RESET}")
+    print(f"\n{YELLOW}[*] Authenticating Merkle tree with cortex --decode...{RESET}")
     decode_res = subprocess.run(
-        [str(decode_bin), str(dat_files[0])],
+        [str(decode_bin), "--decode", str(dat_files[0])],
         env=env,
         capture_output=True,
         text=True,
     )
-    assert_gate("G-05", "cortex-decode exit code 0 on authentic payload", decode_res.returncode == 0)
+    assert_gate("G-05", "cortex --decode exit code 0 on authentic payload", decode_res.returncode == 0)
     assert_gate("G-05", "Merkle tree verified ALL PILLARS AUTHENTIC", "ALL PILLARS AUTHENTIC" in decode_res.stdout)
     assert_gate("G-05", "Merkle Tree Root hash present in verification output", "Merkle Tree Root :" in decode_res.stdout)
 
@@ -234,12 +231,12 @@ def main():
 
     # Verify Merkle integrity on USB payload
     usb_decode = subprocess.run(
-        [str(decode_bin), str(usb_dats[0])],
+        [str(decode_bin), "--decode", str(usb_dats[0])],
         env=env,
         capture_output=True,
         text=True,
     )
-    assert_gate("USB-04", "External USB vault payload verified authentic by cortex-decode", "ALL PILLARS AUTHENTIC" in usb_decode.stdout)
+    assert_gate("USB-04", "External USB vault payload verified authentic by cortex --decode", "ALL PILLARS AUTHENTIC" in usb_decode.stdout)
 
     # Cleanup temporary test directory
     shutil.rmtree(test_dir, ignore_errors=True)

@@ -37,6 +37,8 @@ pub enum ScannerAction {
     None,
     ScanAll,
     RunSensor(&'static str),
+    OpenDecrypt,
+    ToggleHelp,
 }
 
 pub(crate) fn sanitize_ticker_text(input: &str) -> String {
@@ -140,6 +142,40 @@ pub fn render_tactical_scanner_interactive(
                     .clicked()
                 {
                     action = ScannerAction::ScanAll;
+                }
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new("DECRYPT (.DAT) [D]")
+                                .strong()
+                                .size(12.0)
+                                .color(pal.text_primary),
+                        )
+                        .fill(pal.elevated)
+                        .stroke(Stroke::new(1.0_f32, pal.border)),
+                    )
+                    .on_hover_text(
+                        "Open and decrypt an encrypted Cortex .dat or .txt.dat report (Hotkey: D)",
+                    )
+                    .clicked()
+                {
+                    action = ScannerAction::OpenDecrypt;
+                }
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new("SHORTCUTS [?]")
+                                .strong()
+                                .size(12.0)
+                                .color(pal.text_primary),
+                        )
+                        .fill(pal.elevated)
+                        .stroke(Stroke::new(1.0_f32, pal.border)),
+                    )
+                    .on_hover_text("Show keyboard & Vim shortcuts (Hotkey: ? or F1)")
+                    .clicked()
+                {
+                    action = ScannerAction::ToggleHelp;
                 }
             }
             ui.label(

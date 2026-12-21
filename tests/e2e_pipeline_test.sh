@@ -34,18 +34,18 @@ echo -e "${CYAN}================================================================
 CORTEX_BIN=""
 DECODE_BIN=""
 
-if [[ -f "${WORKSPACE_ROOT}/dist/cortex-1.0.0/linux-musl/cortex" && -f "${WORKSPACE_ROOT}/dist/cortex-1.0.0/linux-musl/cortex-decode" ]]; then
-    CORTEX_BIN="${WORKSPACE_ROOT}/dist/cortex-1.0.0/linux-musl/cortex"
-    DECODE_BIN="${WORKSPACE_ROOT}/dist/cortex-1.0.0/linux-musl/cortex-decode"
-    echo -e "[*] Using production forged musl binaries in dist/cortex-1.0.0/linux-musl/"
-elif [[ -f "${WORKSPACE_ROOT}/dist/cortex-1.2.0/linux-musl/cortex" && -f "${WORKSPACE_ROOT}/dist/cortex-1.2.0/linux-musl/cortex-decode" ]]; then
+if [[ -f "${WORKSPACE_ROOT}/dist/cortex-1.1.0/linux-musl/cortex" ]]; then
     CORTEX_BIN="${WORKSPACE_ROOT}/dist/cortex-1.1.0/linux-musl/cortex"
-    DECODE_BIN="${WORKSPACE_ROOT}/dist/cortex-1.1.0/linux-musl/cortex-decode"
-    echo -e "[*] Using production forged musl binaries in dist/cortex-1.1.0/linux-musl/"
+    DECODE_BIN="${CORTEX_BIN}"
+    echo -e "[*] Using production forged musl binary in dist/cortex-1.1.0/linux-musl/"
+elif [[ -f "${WORKSPACE_ROOT}/dist/cortex-1.0.0/linux-musl/cortex" ]]; then
+    CORTEX_BIN="${WORKSPACE_ROOT}/dist/cortex-1.0.0/linux-musl/cortex"
+    DECODE_BIN="${CORTEX_BIN}"
+    echo -e "[*] Using production forged musl binary in dist/cortex-1.0.0/linux-musl/"
 elif [[ -f "${WORKSPACE_ROOT}/target/x86_64-unknown-linux-musl/release/cortex" ]]; then
     CORTEX_BIN="${WORKSPACE_ROOT}/target/x86_64-unknown-linux-musl/release/cortex"
-    DECODE_BIN="${WORKSPACE_ROOT}/target/x86_64-unknown-linux-musl/release/cortex-decode"
-    echo -e "[*] Using target/x86_64-unknown-linux-musl/release/ binaries"
+    DECODE_BIN="${CORTEX_BIN}"
+    echo -e "[*] Using target/x86_64-unknown-linux-musl/release/cortex"
 else
     echo -e "${RED}[!] ERROR: Cortex binaries not found. Build them first.${RESET}"
     exit 1
@@ -112,12 +112,12 @@ assert_success "All 5 expected forensic artifacts generated and non-empty."
 # ------------------------------------------------------------------------------
 # TEST CASE 3: Authenticated Decryption & Merkle Leaf Tree Attestation
 # ------------------------------------------------------------------------------
-echo -e "\n${YELLOW}>>> [TC-03] Authenticating & Decrypting with cortex-decode...${RESET}"
-DECODE_OUTPUT=$("${DECODE_BIN}" "${DAT_FILE}")
+echo -e "\n${YELLOW}>>> [TC-03] Authenticating & Decrypting with cortex --decode...${RESET}"
+DECODE_OUTPUT=$("${DECODE_BIN}" --decode "${DAT_FILE}")
 echo "${DECODE_OUTPUT}" | grep -q "DECRYPTED CORTEX INTELLIGENCE" || assert_failure "Decryption output header missing."
 echo "${DECODE_OUTPUT}" | grep -q "Merkle Tree Root :" || assert_failure "Merkle Tree Root missing in attestation."
 echo "${DECODE_OUTPUT}" | grep -q "ALL PILLARS AUTHENTIC" || assert_failure "Tamper-evident verification failed on pristine payload."
-assert_success "cortex-decode verified all 5 Merkle pillar leaves authentic."
+assert_success "cortex --decode verified all 5 Merkle pillar leaves authentic."
 
 # ------------------------------------------------------------------------------
 # TEST CASE 4: Negative Test - Ciphertext Tampering Detection
@@ -128,10 +128,10 @@ cp "${DAT_FILE}" "${CORRUPT_DAT}"
 # Flip byte 20 in the ciphertext
 printf '\xff' | dd of="${CORRUPT_DAT}" bs=1 seek=20 count=1 conv=notrunc > /dev/null 2>&1
 
-if "${DECODE_BIN}" "${CORRUPT_DAT}" > /dev/null 2>&1; then
-    assert_failure "cortex-decode unexpectedly succeeded on corrupted ciphertext!"
+if "${DECODE_BIN}" --decode "${CORRUPT_DAT}" > /dev/null 2>&1; then
+    assert_failure "cortex --decode unexpectedly succeeded on corrupted ciphertext!"
 else
-    assert_success "cortex-decode safely rejected corrupted ciphertext with non-zero exit code."
+    assert_success "cortex --decode safely rejected corrupted ciphertext with non-zero exit code."
 fi
 
 # ------------------------------------------------------------------------------

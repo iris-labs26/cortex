@@ -3,7 +3,7 @@
   <h1>Cortex</h1>
   <p><strong>Portable, zero-install Windows &amp; Linux endpoint security auditor, DISA STIG checker, MITRE ATT&amp;CK mapper, and post-quantum forensic reporter in Rust</strong></p>
   <p>
-    <a href="https://github.com/iris-labs26/cortex/releases"><img src="https://img.shields.io/badge/release-v1.0.0-blue.svg" alt="Release v1.0.0" /></a>
+    <a href="https://github.com/iris-labs26/cortex/releases"><img src="https://img.shields.io/badge/release-v1.1.0-blue.svg" alt="Release v1.1.0" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License: MIT" /></a>
     <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/rust-2024%20edition-orange.svg" alt="Rust 2024 Edition" /></a>
     <a href="https://github.com/iris-labs26/cortex/actions"><img src="https://img.shields.io/badge/CI-Windows%20%26%20Ubuntu-brightgreen.svg" alt="CI: Windows & Ubuntu" /></a>
@@ -29,7 +29,7 @@ Most security tools either require heavy installers, send your system telemetry 
 ## Screenshots
 
 ### 1. Desktop GUI (`egui` — Elevated Windows Cockpit)
-*Executive triad gauges, Guided Brief verdict bar, 4-pillar scorecard, plain-English priority findings with `[COPY]` fixes, and Dark/Light toggle.*
+*Executive triad gauges, Guided Brief verdict bar, 4-pillar scorecard, plain-English priority findings with `[COPY]` fixes, `DECRYPT [D]` modal, Vim-style keyboard navigation (`[h/l]`, `[j/k]`, `[g/G]`), and Dark/Light toggle.*
 
 ![Cortex Desktop GUI Dashboard](docs/assets/cortex-gui-dashboard.png)
 
@@ -63,7 +63,7 @@ If you are new to Cortex, here is the entire workflow in three simple steps:
 
 1. **Launch (Nothing Changes on Your PC):** Run `cortex.exe` (Windows) or `./cortex` (Linux). By default it opens a clean desktop window in a **Ready** state—nothing runs automatically until you click **`SCAN ALL (19 SENSORS)`** (or **`RUN`** on a single check). Prefer a terminal or SSH? Use `--cli` for an interactive terminal cockpit or `--headless` for a quick text report.
 2. **See Where You Stand:** In a few seconds, Cortex checks 19 security layers and summarizes them into three easy-to-read gauges (**Defense Strength**, **Watcher Scrutiny**, and **Attack Risk**), 8 organized tabs, a MITRE ATT&CK map, and a **Playbook** of exact commands to verify or fix each gap.
-3. **Save & Verify Offline (Optional):** By default, Cortex writes **zero report files** to disk. If you choose to export (via the UI or `--output <dir>`), it creates an encrypted `.dat` archive and a `.seal.json` integrity proof that you can unlock and verify later on another machine using `cortex-decode`.
+3. **Save & Verify Offline (Optional):** By default, Cortex writes **zero report files** to disk. If you choose to export (via the UI or `--output <dir>`), it creates an encrypted `.dat` archive and a `.seal.json` integrity proof that you can unlock and verify later on another machine using `cortex --decode` or the GUI **`DECRYPT (.DAT)`** button.
 
 ---
 
@@ -100,17 +100,17 @@ Before starting, Cortex runs a quick environment check (`check_stealth_env()`) f
 
 ### Option 1: Download Pre-Built Binaries (Recommended — No Rust Required)
 
-Grab the ready-to-run archive from **[GitHub Releases](https://github.com/iris-labs26/cortex/releases)** (`Cortex-v1.0.0-Release.tar.gz` + `Cortex-v1.0.0-Release.tar.gz.sha256`). It bundles standalone Windows (`cortex.exe`, `cortex-decode.exe`) and Linux (`cortex`, `cortex-decode`) binaries along with `SHA256SUMS` and `GUIDE.txt`:
+Grab the ready-to-run archive from **[GitHub Releases](https://github.com/iris-labs26/cortex/releases)** (`Cortex-v1.1.0-Release.tar.gz` + `Cortex-v1.1.0-Release.tar.gz.sha256`). It bundles standalone Windows (`cortex.exe`) and Linux (`cortex`) binaries along with `SHA256SUMS` and `GUIDE.txt`:
 
 **Windows (PowerShell):**
 ```powershell
 # 1. Download and extract the release archive
-Invoke-WebRequest -Uri "https://github.com/iris-labs26/cortex/releases/latest/download/Cortex-v1.0.0-Release.tar.gz" -OutFile "Cortex-v1.0.0-Release.tar.gz"
-tar -xzf .\Cortex-v1.0.0-Release.tar.gz
-cd .\cortex-1.0.0
+Invoke-WebRequest -Uri "https://github.com/iris-labs26/cortex/releases/latest/download/Cortex-v1.1.0-Release.tar.gz" -OutFile "Cortex-v1.1.0-Release.tar.gz"
+tar -xzf .\Cortex-v1.1.0-Release.tar.gz
+cd .\cortex-1.1.0
 
 # 2. Verify SHA-256 checksums against SHA256SUMS
-Get-FileHash .\windows-msvc\cortex.exe, .\windows-msvc\cortex-decode.exe -Algorithm SHA256
+Get-FileHash .\windows-msvc\cortex.exe -Algorithm SHA256
 Get-Content .\SHA256SUMS
 
 # 3. Launch (run PowerShell as Administrator for full Windows telemetry)
@@ -120,17 +120,17 @@ Get-Content .\SHA256SUMS
 **Linux (Bash):**
 ```bash
 # 1. Download, verify archive checksum, and extract
-curl -LO https://github.com/iris-labs26/cortex/releases/latest/download/Cortex-v1.0.0-Release.tar.gz
-curl -LO https://github.com/iris-labs26/cortex/releases/latest/download/Cortex-v1.0.0-Release.tar.gz.sha256
-sha256sum -c Cortex-v1.0.0-Release.tar.gz.sha256
-tar -xzf Cortex-v1.0.0-Release.tar.gz
-cd cortex-1.0.0
+curl -LO https://github.com/iris-labs26/cortex/releases/latest/download/Cortex-v1.1.0-Release.tar.gz
+curl -LO https://github.com/iris-labs26/cortex/releases/latest/download/Cortex-v1.1.0-Release.tar.gz.sha256
+sha256sum -c Cortex-v1.1.0-Release.tar.gz.sha256
+tar -xzf Cortex-v1.1.0-Release.tar.gz
+cd cortex-1.1.0
 
 # 2. Verify binary checksums and launch (add --ignore-stealth inside VMs/containers)
 sha256sum -c SHA256SUMS
 ./linux-musl/cortex
 ```
-> Inside the extracted `cortex-1.0.0/` folder, open `GUIDE.txt` for a complete offline cheat sheet of every command and TUI shortcut.
+> Inside the extracted `cortex-1.1.0/` folder, open `GUIDE.txt` for a complete offline cheat sheet of every command and TUI shortcut.
 
 ### Option 2: Build from Source
 
@@ -145,7 +145,7 @@ cd cortex
 cargo build --release
 ```
 
-This produces `cortex` and `cortex-decode` in `target/release/`.
+This produces the unified `cortex` binary in `target/release/`.
 
 ### Running Cortex
 
@@ -157,7 +157,7 @@ This produces `cortex` and `cortex-decode` in `target/release/`.
 # Linux (add --ignore-stealth inside VMs or containers)
 ./target/release/cortex --ignore-stealth
 ```
-> Click **`SCAN ALL (19 SENSORS)`** to audit the whole host, or click **`RUN`** next to any individual sensor module.
+> Click **`SCAN ALL (19 SENSORS)`** to audit the whole host, click **`RUN`** next to any individual sensor module, or click **`DECRYPT (.DAT)`** (or press `D` in the dashboard) to decrypt and load a sealed `.dat` report into the cockpit.
 
 **2. Interactive Terminal Cockpit (TUI):**
 ```bash
@@ -182,7 +182,7 @@ This produces `cortex` and `cortex-decode` in `target/release/`.
 ./target/release/cortex --headless --plaintext --ignore-stealth --output ./vault
 
 # Decrypt, verify Merkle proofs, and print the formatted intelligence report offline
-./target/release/cortex-decode ./vault/sys_diag_<ts>.dat
+./target/release/cortex --decode ./vault/sys_diag_<ts>.dat
 ```
 
 ---
@@ -221,7 +221,7 @@ flowchart LR
     Snapshot --> UI["GUI (egui) / TUI (ratatui)"]
     Snapshot --> MITRE["MITRE ATT&CK + Playbook"]
     Snapshot --> Crypto["CRTXPQC1 (.dat) + Merkle/TPM (.seal.json)"]
-    Crypto --> Decode["cortex-decode (Offline Verification)"]
+    Crypto --> Decode["cortex --decode / GUI Decrypt"]
 ```
 
 | Group | Sensors | Source Module |
@@ -244,7 +244,7 @@ Encrypted `.dat` files (`sys_diag_*.dat` and `*.txt.dat`) use a custom authentic
 
 1. **Key Derivation:** An operator passphrase (entered via GUI/TUI modal prompt) feeds `HKDF-SHA256` to produce a 32-byte `classical_key`. On Windows when no passphrase is supplied, `HKDF-SHA256` binds to `HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid`. If neither is available, Cortex refuses to seal rather than using a static key.
 2. **Post-Quantum KEM:** `classical_key` is mixed with a **NIST FIPS 203 ML-KEM-1024** shared secret via `HKDF-SHA256` to derive the 256-bit `AES-256-GCM` content key.
-3. **Offline Decoding:** `cortex-decode` supports both `CRTXPQC1` and legacy pre-PQC `[nonce || ciphertext]` payloads, validates the 5-leaf SHA-256 Merkle tree (`Armor`, `Scores`, `Surface`, `Vitals`, `Watchers`), and rejects any modified byte.
+3. **Offline Decoding:** `cortex --decode` (and the GUI `DECRYPT` modal) supports both `CRTXPQC1` and legacy pre-PQC `[nonce || ciphertext]` payloads, validates the 5-leaf SHA-256 Merkle tree (`Armor`, `Scores`, `Surface`, `Vitals`, `Watchers`), and rejects any modified byte.
 
 ### Hardware Attestation (`.seal.json`)
 `create_forensic_custody_seal()` binds the snapshot's SHA-256 Merkle root, UTC timestamp, and Windows TBS hardware TPM 2.0 `PCR[0, 7, 11]` digest (`tbs.dll`) into `iris.attestation.v1`. On non-Windows hosts or systems without TPM 2.0, TPM status is explicitly recorded as `Unsupported`, `NotDetected`, or `Disabled`.
@@ -264,12 +264,12 @@ Encrypted `.dat` files (`sys_diag_*.dat` and `*.txt.dat`) use a custom authentic
 | `--pocket` | Also emit `.pocket.json` and `.pocket.v2.json` offline AI/RAG envelopes when persisting reports. |
 | `--ignore-stealth` / `--force-audit` | Bypass VM/sandbox/debugger environment checks (`CORTEX_IGNORE_STEALTH=1` does the same). |
 
-### `cortex-decode`
+### Offline Decryption (`cortex --decode`)
 | Usage | Description |
 | :--- | :--- |
-| `cortex-decode <report.dat>` | Decrypt `.dat` (prompts interactively for passphrase if needed), verify Merkle leaves, and print the readable report. |
-| `cortex-decode <report.dat> --json` | Print raw decrypted JSON snapshot. |
-| `cortex-decode <report.dat> --llm-prompt` | Emit a sanitized, self-contained prompt summarizing posture, exposed techniques, and remediation hints for offline LLM triage. |
+| `cortex --decode <report.dat>` | Decrypt `.dat` (prompts interactively for passphrase if needed), verify Merkle leaves, and print the readable report. |
+| `cortex --decode <report.dat> --json` | Print raw decrypted JSON snapshot. |
+| `cortex --decode <report.dat> --llm-prompt` | Emit a sanitized, self-contained prompt summarizing posture, exposed techniques, and remediation hints for offline LLM triage. |
 
 ---
 
